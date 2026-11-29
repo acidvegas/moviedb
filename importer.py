@@ -21,6 +21,7 @@ SKIP_TYPES   = {'videoGame'}
 AKA_REGIONS  = {'US', 'GB'}
 USER_AGENT   = 'MovieDB/1.0'
 BATCH_SIZE   = 100_000
+SQUASH       = str.maketrans('', '', "'\u2018\u2019.")
 
 SCHEMA = '''
 CREATE TABLE titles     (tconst INTEGER PRIMARY KEY, type TEXT, primary_title TEXT, original_title TEXT, start_year INTEGER, end_year INTEGER, runtime INTEGER, genres TEXT, rating REAL, votes INTEGER);
@@ -51,9 +52,9 @@ POPULAR_FTS = '''
 CREATE VIRTUAL TABLE titles_pop_fts   USING fts5(title, content='', prefix='2 3', tokenize='unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE episodes_pop_fts USING fts5(title, content='', prefix='2 3', tokenize='unicode61 remove_diacritics 2');
 INSERT INTO titles_pop_fts (rowid, title)
-	SELECT t.tconst, t.primary_title || CASE WHEN t.original_title != t.primary_title THEN ' ' || t.original_title ELSE '' END || coalesce(' ' || (SELECT group_concat(DISTINCT a.title) FROM akas a WHERE a.tconst = t.tconst AND a.title != t.primary_title), '')
+	SELECT t.tconst, searchable(t.primary_title || CASE WHEN t.original_title != t.primary_title THEN ' ' || t.original_title ELSE '' END || coalesce(' ' || (SELECT group_concat(DISTINCT a.title) FROM akas a WHERE a.tconst = t.tconst AND a.title != t.primary_title), ''))
 	FROM titles t WHERE t.type != 'tvEpisode' AND t.votes >= 500;
-INSERT INTO episodes_pop_fts (rowid, title) SELECT tconst, primary_title FROM titles WHERE type = 'tvEpisode' AND votes >= 500;
+INSERT INTO episodes_pop_fts (rowid, title) SELECT tconst, searchable(primary_title) FROM titles WHERE type = 'tvEpisode' AND votes >= 500;
 '''
 
 
@@ -110,6 +111,7 @@ def build(status: dict, meta: dict):
 	db = sqlite3.connect(tmp_path)
 	db.executescript('PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-1000000; PRAGMA temp_store=FILE;')
 	db.executescript(SCHEMA)
+	db.create_function('searchable', 1, searchable, deterministic=True)
 
 	set_status(status, step='Loading ratings')
 	ratings = {tid(row[0]): (float(row[1]), int(row[2])) for row in read_tsv('title.ratings', status)}
@@ -185,13 +187,13 @@ def build(status: dict, meta: dict):
 		CREATE VIRTUAL TABLE episodes_fts USING fts5(title, content='', prefix='2 3', tokenize='unicode61 remove_diacritics 2');
 		CREATE VIRTUAL TABLE names_fts    USING fts5(name,  content='', prefix='2 3', tokenize='unicode61 remove_diacritics 2');
 		INSERT INTO titles_fts (rowid, title)
-			SELECT t.tconst, t.primary_title || CASE WHEN t.original_title != t.primary_title THEN ' ' || t.original_title ELSE '' END || coalesce(' ' || (SELECT group_concat(DISTINCT a.title) FROM akas a WHERE a.tconst = t.tconst AND a.title != t.primary_title), '')
+			SELECT t.tconst, searchable(t.primary_title || CASE WHEN t.original_title != t.primary_title THEN ' ' || t.original_title ELSE '' END || coalesce(' ' || (SELECT group_concat(DISTINCT a.title) FROM akas a WHERE a.tconst = t.tconst AND a.title != t.primary_title), ''))
 			FROM titles t WHERE t.type != 'tvEpisode';
 	''')
 	set_status(status, progress='episodes')
-	db.execute("INSERT INTO episodes_fts (rowid, title) SELECT tconst, primary_title FROM titles WHERE type = 'tvEpisode'")
+	db.execute("INSERT INTO episodes_fts (rowid, title) SELECT tconst, searchable(primary_title) FROM titles WHERE type = 'tvEpisode'")
 	set_status(status, progress='people')
-	db.execute('INSERT INTO names_fts (rowid, name) SELECT nconst, name FROM names')
+	db.execute('INSERT INTO names_fts (rowid, name) SELECT nconst, searchable(name) FROM names')
 
 	set_status(status, progress='popular')
 	db.executescript(POPULAR_FTS)
@@ -264,6 +266,18 @@ def read_tsv(name: str, status: dict):
 			if count % 1_000_000 == 0:
 				set_status(status, rows=count)
 			yield line.rstrip('\n').split('\t')
+
+
+def searchable(text: str) -> str:
+	'''
+	Append a copy of the text with apostrophes and periods removed, so "dont" finds "Don't" and "la confidential" finds "L.A. Confidential".
+
+	:param text: Text to index
+	'''
+
+	squashed = text.translate(SQUASH)
+
+	return text if squashed == text else f'{text} {squashed}'
 
 
 def set_status(status: dict, **fields):
