@@ -45,6 +45,7 @@ USER_DB      = BASE_DIR / 'user.db'
 IMAGE_DIR    = importer.DATA_DIR / 'images'
 PAGE_SIZE    = 48
 HOME_SIZE    = 24
+HOME_PAGES   = 10
 USER_AGENT   = 'MovieDB/1.0'
 TITLE_TYPES  = ['movie', 'tvSeries', 'tvMiniSeries', 'tvMovie', 'tvSpecial', 'short', 'tvShort', 'video', 'tvEpisode', 'tvPilot']
 GENRES       = ['Action', 'Adventure', 'Animation', 'Biography', 'Comedy', 'Crime', 'Documentary', 'Drama', 'Family', 'Fantasy', 'Film-Noir', 'Game-Show', 'History', 'Horror', 'Music', 'Musical', 'Mystery', 'News', 'Reality-TV', 'Romance', 'Sci-Fi', 'Short', 'Sport', 'Talk-Show', 'Thriller', 'War', 'Western']
@@ -2043,7 +2044,7 @@ async def index():
 
 	async def row(name: str, page: int = 1) -> dict:
 		items = await query(f'{rows[name]} LIMIT {HOME_SIZE + 1} OFFSET {(page - 1) * HOME_SIZE}', params)
-		return {'name': name, 'page': page, 'has_next': len(items) > HOME_SIZE, 'titles': await with_posters(items[:HOME_SIZE]) if pref('noimg') else items[:HOME_SIZE]}
+		return {'name': name, 'page': page, 'has_next': len(items) > HOME_SIZE and page < HOME_PAGES, 'titles': await with_posters(items[:HOME_SIZE]) if pref('noimg') else items[:HOME_SIZE]}
 
 	if (name := request.args.get('row')) in rows:
 		return await render_template('_home_row.html', row=await row(name, max(1, request.args.get('page', 1, type=int))))
