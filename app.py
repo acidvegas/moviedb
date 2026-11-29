@@ -53,6 +53,7 @@ TITLE_SORTS  = {'votes': 'votes DESC', 'rating': 'rating DESC, votes DESC', 'new
 MINE_FILTERS = {'watched': "tconst IN (SELECT tconst FROM u.marks WHERE user_id = {uid} AND mark = 'watched')", 'unwatched': "tconst NOT IN (SELECT tconst FROM u.marks WHERE user_id = {uid} AND mark = 'watched')", 'watchlist': "tconst IN (SELECT tconst FROM u.marks WHERE user_id = {uid} AND mark = 'watchlist')", 'rated': "tconst IN (SELECT id FROM u.ratings WHERE user_id = {uid} AND kind = 'tt')"}
 LB_TYPES     = ('movie', 'tvMovie', 'video', 'short', 'tvShort', 'tvSpecial', 'tvMiniSeries', 'tvSeries')
 REC_TYPES    = ('movie', 'tvMovie', 'tvSeries', 'tvMiniSeries')
+TASTE        = {'watched': 0.3, 'shrink': 3, 'follow': 0.75, 'tmdb': 2.0, 'decade': 0.5, 'quality': 0.8, 'per_reason': 3} # taste profile weights for the For you page
 SHOWN_LANGS  = ('en', 'zh', 'cn', 'ja', 'es', 'fr', 'de', 'it', 'ko', 'ru', 'el')
 LANG_NAMES   = {'en': 'English', 'zh': 'Chinese (Mandarin)', 'cn': 'Chinese (Cantonese)', 'ja': 'Japanese', 'ko': 'Korean', 'es': 'Spanish', 'fr': 'French', 'de': 'German', 'it': 'Italian', 'ru': 'Russian', 'el': 'Greek', 'hi': 'Hindi', 'te': 'Telugu', 'ta': 'Tamil', 'ml': 'Malayalam', 'kn': 'Kannada', 'pa': 'Punjabi', 'bn': 'Bengali', 'mr': 'Marathi', 'gu': 'Gujarati', 'or': 'Odia', 'ur': 'Urdu', 'ne': 'Nepali', 'si': 'Sinhala', 'tr': 'Turkish', 'pt': 'Portuguese', 'ar': 'Arabic', 'fa': 'Persian', 'he': 'Hebrew', 'th': 'Thai', 'id': 'Indonesian', 'ms': 'Malay', 'tl': 'Tagalog', 'vi': 'Vietnamese', 'km': 'Khmer', 'sv': 'Swedish', 'da': 'Danish', 'no': 'Norwegian', 'nb': 'Norwegian Bokmål', 'fi': 'Finnish', 'is': 'Icelandic', 'nl': 'Dutch', 'pl': 'Polish', 'cs': 'Czech', 'sk': 'Slovak', 'hu': 'Hungarian', 'ro': 'Romanian', 'bg': 'Bulgarian', 'uk': 'Ukrainian', 'sr': 'Serbian', 'hr': 'Croatian', 'bs': 'Bosnian', 'sl': 'Slovenian', 'mk': 'Macedonian', 'sq': 'Albanian', 'lt': 'Lithuanian', 'lv': 'Latvian', 'et': 'Estonian', 'ka': 'Georgian', 'hy': 'Armenian', 'az': 'Azerbaijani', 'kk': 'Kazakh', 'ca': 'Catalan', 'eu': 'Basque', 'gl': 'Galician', 'ga': 'Irish', 'cy': 'Welsh', 'la': 'Latin', 'eo': 'Esperanto', 'af': 'Afrikaans', 'zu': 'Zulu', 'xh': 'Xhosa', 'sw': 'Swahili', 'yo': 'Yoruba', 'am': 'Amharic', 'mn': 'Mongolian', 'bo': 'Tibetan', 'ku': 'Kurdish', 'ps': 'Pashto', 'xx': 'No language'}
 TOPIC_GENRES = {'kid': 'Family', 'kids': 'Family', 'children': 'Family', 'childrens': 'Family', 'family': 'Family', 'animated': 'Animation', 'animation': 'Animation', 'cartoon': 'Animation', 'cartoons': 'Animation', 'anime': 'Animation', 'scary': 'Horror', 'horror': 'Horror', 'funny': 'Comedy', 'comedy': 'Comedy', 'comedies': 'Comedy', 'romantic': 'Romance', 'romance': 'Romance', 'action': 'Action', 'adventure': 'Adventure', 'scifi': 'Sci-Fi', 'documentary': 'Documentary', 'documentaries': 'Documentary', 'thriller': 'Thriller', 'thrillers': 'Thriller', 'war': 'War', 'western': 'Western', 'westerns': 'Western', 'musical': 'Musical', 'musicals': 'Musical', 'mystery': 'Mystery', 'crime': 'Crime', 'drama': 'Drama', 'dramas': 'Drama', 'fantasy': 'Fantasy', 'sports': 'Sport', 'biopic': 'Biography', 'historical': 'History'}
@@ -1359,6 +1360,118 @@ async def subtitle_target(tconst: int):
 	return None
 
 
+async def taste_recommend(user_id: int) -> dict:
+	'''
+	Recommend titles from a taste profile built from every rating, watched title, person rating and follow, scored by the directors, cast, genres, keywords and decades you rate above or below your average.
+
+	:param user_id: Account to recommend for
+	'''
+
+	async with user_db() as db:
+		rated   = {r['id']: r['rating'] for r in await db.execute_fetchall("SELECT id, rating FROM ratings WHERE user_id = ? AND kind = 'tt'", (user_id,))}
+		marks   = await db.execute_fetchall('SELECT tconst, mark FROM marks WHERE user_id = ?', (user_id,))
+		people  = {r['id']: (r['rating'] - 7) / 2 for r in await db.execute_fetchall("SELECT id, rating FROM ratings WHERE user_id = ? AND kind = 'nm'", (user_id,))}
+		follows = {r['nconst'] for r in await db.execute_fetchall('SELECT nconst FROM follows WHERE user_id = ?', (user_id,))}
+
+	watched = {m['tconst'] for m in marks if m['mark'] == 'watched'}
+	seen    = watched | set(rated) | {m['tconst'] for m in marks if m['mark'] == 'watchlist'}
+
+	if not rated and not watched and not people and not follows:
+		return {'picks': [], 'sections': []}
+
+	mean   = sum(rated.values()) / len(rated) if rated else 7
+	deltas = {t: TASTE['watched'] for t in watched} | {t: r - mean for t, r in rated.items()}
+
+	async def features(ids: list) -> dict:
+		'''Directors, top-billed cast (with billing weight), genres, keywords and decade per title.'''
+
+		out = {t: {'people': {}, 'genres': [], 'keywords': [], 'decade': None} for t in ids}
+		for chunk in (ids[i:i + 5000] for i in range(0, len(ids), 5000)):
+			ph = ','.join('?' * len(chunk))
+			for r in await query(f"SELECT c.tconst, c.nconst, 1.0 AS w FROM crew c JOIN titles t ON t.tconst = c.tconst WHERE c.role = 'director' AND t.type IN ('movie', 'tvMovie') AND c.tconst IN ({ph}) UNION ALL SELECT tconst, nconst, (5 - ordering) * 0.15 FROM principals WHERE ordering <= 4 AND category IN ('actor', 'actress') AND tconst IN ({ph})", chunk * 2):
+				out[r['tconst']]['people'][r['nconst']] = max(out[r['tconst']]['people'].get(r['nconst'], 0), r['w'])
+			for r in await query(f'SELECT tconst, genres, start_year FROM titles WHERE tconst IN ({ph})', chunk):
+				out[r['tconst']]['genres'] = (r['genres'] or '').split(',') if r['genres'] else []
+				out[r['tconst']]['decade'] = r['start_year'] // 10 * 10 if r['start_year'] else None
+			for r in await query(f'SELECT tconst, keyword FROM u.title_keywords WHERE tconst IN ({ph})', chunk):
+				out[r['tconst']]['keywords'].append(r['keyword'])
+		return out
+
+	profile = await features(list(deltas))
+	sums    = {'people': {}, 'genres': {}, 'keywords': {}, 'decade': {}}
+
+	for tconst, f in profile.items():
+		for kind, keys in (('people', f['people']), ('genres', f['genres']), ('keywords', f['keywords']), ('decade', [f['decade']] if f['decade'] else [])):
+			for key in keys:
+				total, count = sums[kind].get(key, (0, 0))
+				sums[kind][key] = (total + deltas[tconst], count + 1)
+
+	taste = {kind: {key: total / (count + TASTE['shrink']) for key, (total, count) in values.items()} for kind, values in sums.items()}
+
+	for nconst, score in people.items():
+		taste['people'][nconst] = taste['people'].get(nconst, 0) + score
+	for nconst in follows:
+		taste['people'][nconst] = taste['people'].get(nconst, 0) + TASTE['follow']
+
+	top_people   = [n for n, s in sorted(taste['people'].items(), key=lambda p: -p[1])[:40] if s > 0]
+	top_keywords = [k for k, s in sorted(taste['keywords'].items(), key=lambda p: -p[1])[:20] if s > 0]
+	seeds        = {t: r - mean + 1 for t, r in sorted(rated.items(), key=lambda r: -r[1])[:40] if r >= mean}
+	tmdb         = {r['t']['tconst']: (TASTE['tmdb'] * (len(seeds) * 2 - i) / (len(seeds) * 2), r['because']) for i, r in enumerate(await recommend_titles(seeds, len(seeds) * 2))} if seeds else {}
+	candidates   = set(tmdb)
+
+	if top_people:
+		ph = ','.join('?' * len(top_people))
+		candidates |= {r['tconst'] for r in await query(f"SELECT c.tconst FROM crew c JOIN titles t INDEXED BY idx_titles_filter ON t.tconst = c.tconst WHERE c.role = 'director' AND c.nconst IN ({ph}) AND t.type IN ('movie', 'tvMovie') AND t.votes >= 2000 UNION SELECT p.tconst FROM principals p JOIN titles t INDEXED BY idx_titles_filter ON t.tconst = p.tconst WHERE p.ordering <= 4 AND p.nconst IN ({ph}) AND t.votes >= 2000", top_people * 2)}
+	if top_keywords:
+		candidates |= {r['tconst'] for r in await query(f'SELECT k.tconst FROM u.title_keywords k JOIN titles t ON t.tconst = k.tconst WHERE k.keyword IN ({",".join("?" * len(top_keywords))}) AND t.votes >= 5000 ORDER BY t.votes DESC LIMIT 1000', top_keywords)}
+
+	hidden     = {r['tconst'] for r in await query(f'SELECT tconst FROM u.title_language WHERE language NOT IN ({",".join("?" * len(state["shown_langs"]))})', state['shown_langs'])}
+	titles     = {t: row for t, row in (await titles_by_ids([t for t in candidates if t not in seen and t not in hidden])).items() if row['type'] in REC_TYPES and (row['votes'] or 0) >= 1000}
+	info       = await features(list(titles))
+	names      = {r['nconst']: r['name'] for r in await query(f'SELECT nconst, name FROM names WHERE nconst IN ({",".join("?" * len(taste["people"]))})', list(taste['people']))} if taste['people'] else {}
+	ranked     = []
+
+	for tconst, row in titles.items():
+		f        = info[tconst]
+		parts    = {('person', n): taste['people'].get(n, 0) * w for n, w in f['people'].items()}
+		cast     = sorted(parts.values(), reverse=True)
+		cast     = sum(v * 0.5 ** i if v > 0 else v for i, v in enumerate(cast))
+		parts   |= {('keyword', k): taste['keywords'].get(k, 0) / max(1, len(f['keywords'])) ** 0.5 for k in f['keywords']}
+		genre    = sum(taste['genres'].get(g, 0) for g in f['genres']) / max(1, len(f['genres']))
+		decade   = taste['decade'].get(f['decade'], 0) * TASTE['decade']
+		rec, why = tmdb.get(tconst, (0, []))
+		score    = cast + sum(v for (k, _), v in parts.items() if k == 'keyword') + genre + decade + rec + ((row['rating'] or 6) - 6.5) * TASTE['quality']
+		parts   |= {('title', why[0]): rec} if why else {}
+		kind, key = max(parts, key=parts.get) if parts else (None, None)
+		reason   = {'person': f'Because you like {names.get(key, "")}', 'keyword': f'Because you like {key}', 'title': f'Because you liked {key}'}.get(kind, '')
+		ranked.append({'t': row, 'score': score, 'because': reason, 'key': (kind, key), 'people': f['people'], 'genres': f['genres']})
+
+	ranked.sort(key=lambda r: -r['score'])
+	picks, used, per = [], set(), {}
+
+	for r in ranked:
+		if per.get(r['key'], 0) < TASTE['per_reason'] and len(picks) < 60:
+			per[r['key']] = per.get(r['key'], 0) + 1
+			picks.append(r)
+			used.add(r['t']['tconst'])
+
+	sections = []
+
+	for nconst in top_people:
+		items = [r for r in ranked if nconst in r['people'] and r['t']['tconst'] not in used][:12]
+		if len(items) >= 4 and len(sections) < 3:
+			sections.append({'title': f'Because you like {names.get(nconst, "")}', 'items': items})
+			used |= {r['t']['tconst'] for r in items}
+
+	for genre in [g for g, s in sorted(taste['genres'].items(), key=lambda p: -p[1])[:2] if s > 0]:
+		items = [r for r in ranked if genre in r['genres'] and r['t']['tconst'] not in used][:12]
+		if len(items) >= 4:
+			sections.append({'title': f'Top {genre.lower()} picks', 'items': items})
+			used |= {r['t']['tconst'] for r in items}
+
+	return {'picks': picks, 'sections': sections}
+
+
 async def titles_by_ids(ids: list) -> dict:
 	'''
 	Fetch title rows keyed by tconst.
@@ -2565,7 +2678,7 @@ async def rate(kind: str, item_id: int):
 async def recommend():
 	'''Recommendations derived from ratings, watched, watchlist, a list, or a single title.'''
 
-	source = request.args.get('source', 'ratings')
+	source = request.args.get('source', 'taste')
 	stars  = request.args.get('min', 8, type=int)
 	kind   = request.args.get('kind', 'all')
 	seeds  = {}
@@ -2583,19 +2696,20 @@ async def recommend():
 			seeds = {int(source[6:]): 1}
 			label = (await titles_by_ids([int(source[6:])])).get(int(source[6:]), {'primary_title': ''})['primary_title']
 
-	results = await recommend_titles(seeds, 120) if seeds else []
-
-	if kind == 'movies':
-		results = [r for r in results if r['t']['type'] in ('movie', 'tvMovie')]
-	elif kind == 'tv':
-		results = [r for r in results if r['t']['type'] in ('tvSeries', 'tvMiniSeries')]
+	taste    = await taste_recommend(g.user['id']) if source == 'taste' else None
+	results  = taste['picks'] if taste else await recommend_titles(seeds, 120) if seeds else []
+	sections = taste['sections'] if taste else []
+	types    = {'movies': ('movie', 'tvMovie'), 'tv': ('tvSeries', 'tvMiniSeries')}.get(kind)
+	keep     = lambda rows: [r for r in rows if not types or r['t']['type'] in types]
 
 	if request.args.get('services') == '1' and (services := await my_providers()):
 		async with user_db() as db:
 			streamable = {r['tconst'] for r in await db.execute_fetchall(f'SELECT tconst FROM title_providers WHERE provider_id IN ({",".join("?" * len(services))})', services)}
-		results = [r for r in results if r['t']['tconst'] in streamable]
+		keep = lambda rows, keep=keep: [r for r in keep(rows) if r['t']['tconst'] in streamable]
 
-	return await render_template('recommend.html', results=results[:60], source=source, stars=stars, kind=kind, lists=all_lists, seeds=len(seeds), label=label, services=request.args.get('services') == '1')
+	sections = [sec | {'items': keep(sec['items'])} for sec in sections]
+
+	return await render_template('recommend.html', results=keep(results)[:60], sections=[sec for sec in sections if len(sec['items']) >= 4], source=source, stars=stars, kind=kind, lists=all_lists, seeds=len(seeds), label=label, services=request.args.get('services') == '1')
 
 
 @app.route('/register', methods=['GET', 'POST'])
