@@ -17,4 +17,5 @@ services:
     ports:
       - 127.0.0.1:20000:5000
     volumes:
-      - ./:/app
+      - ./:/app:ro
+      - ./data:/app/data

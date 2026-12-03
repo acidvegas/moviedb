@@ -92,7 +92,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-The repo folder is mounted into the container, so `imdb.db`, `user.db` and `data/` stay in it across rebuilds. The app listens on `127.0.0.1:20000` for a reverse proxy in front.
+The repo folder is mounted read-only into the container and only `data/` is writable, so `imdb.db`, `user.db` and the rest of `data/` stay in it across rebuilds. The app listens on `127.0.0.1:20000` for a reverse proxy in front.
 
 ## Running manually
 
@@ -133,13 +133,13 @@ Everything else is set in the web interface: per-account options under **Setting
 | `setup.sh`           | Installer and systemd service setup                               |
 | `Dockerfile`         | Container image *(used by `docker-compose.yml`)*                  |
 | `tailwind.config.js` | Tailwind settings used to build `static/tailwind.css`             |
-| `imdb.db`            | IMDb database, rebuilt weekly                                     |
-| `user.db`            | Accounts, ratings, lists, watched/watchlist, settings and caches  |
+| `data/imdb.db`       | IMDb database, rebuilt weekly                                     |
+| `data/user.db`       | Accounts, ratings, lists, watched/watchlist, settings and caches  |
 | `data/`              | Downloaded datasets, importer status, cached images and subtitles |
 | `templates/`         | Page templates                                                    |
 | `static/`            | CSS, JS, icons and bundled front-end libraries                    |
 
-Back up `user.db`. Everything else can be rebuilt. A copy of the account data in it *(everything except caches)* is saved daily to `data/backups/`, keeping the last 7 days.
+Back up `data/user.db`. Everything else can be rebuilt. A copy of the account data in it *(everything except caches)* is saved daily to `data/backups/`, keeping the last 7 days.
 
 ## Data sources
 

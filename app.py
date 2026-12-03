@@ -41,7 +41,7 @@ import importer
 
 
 BASE_DIR     = Path(__file__).resolve().parent
-USER_DB      = BASE_DIR / 'user.db'
+USER_DB      = importer.DATA_DIR / 'user.db'
 IMAGE_DIR    = importer.DATA_DIR / 'images'
 PAGE_SIZE    = 48
 HOME_SIZE    = 24
@@ -1065,7 +1065,7 @@ def spawn(coro):
 async def start_import():
 	'''Start the IMDb importer in a subprocess if enough disk space is free.'''
 
-	free = shutil.disk_usage(BASE_DIR).free
+	free = shutil.disk_usage(importer.DATA_DIR).free
 	need = (importer.DB_PATH.stat().st_size if importer.DB_PATH.exists() else 0) + 5_000_000_000
 
 	if free < need:
@@ -1830,6 +1830,8 @@ async def user_db():
 @app.before_serving
 async def startup():
 	'''Create the user database schema and admin account, the shared HTTP session, and the background scheduler.'''
+
+	importer.DATA_DIR.mkdir(exist_ok=True)
 
 	async with user_db() as db:
 		if 'user_id' not in [row['name'] for row in await db.execute_fetchall('PRAGMA table_info(ratings)')]:

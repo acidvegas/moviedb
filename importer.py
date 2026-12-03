@@ -13,7 +13,7 @@ from pathlib import Path
 
 BASE_DIR     = Path(__file__).resolve().parent
 DATA_DIR     = BASE_DIR / 'data'
-DB_PATH      = BASE_DIR / 'imdb.db'
+DB_PATH      = DATA_DIR / 'imdb.db'
 STATUS_PATH  = DATA_DIR / 'status.json'
 DATASET_URL  = 'https://datasets.imdbws.com'
 DATASETS     = ['title.basics', 'title.ratings', 'title.episode', 'title.akas', 'title.crew', 'title.principals', 'name.basics']
