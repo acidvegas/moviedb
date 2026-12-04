@@ -12,7 +12,7 @@ services:
       - /tmp
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    mem_limit: 4g
+    mem_limit: 8g
     pids_limit: 128
     ports:
       - 127.0.0.1:20000:5000
