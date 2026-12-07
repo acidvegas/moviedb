@@ -333,7 +333,7 @@ async def fetch_tmdb(imdb_id: str, key: str) -> str | None:
 
 async def fill_card(n: int, skip: set) -> dict | None:
 	'''
-	Pick the next Fill In The Blanks card: every 5th card is the unrated director or actor you have watched most, the rest are watched titles with no rating, most voted first. Skipped cards come back once everything else is done.
+	Pick the next Fill In The Blanks card: every 5th card is the unrated director or actor you have watched most (with their watched titles, newest first), the rest are watched titles with no rating, most voted first. Skipped cards come back once everything else is done.
 
 	:param n: Number of cards shown so far
 	:param skip: Ids skipped this visit (tt... and nm...)
@@ -357,7 +357,7 @@ async def fill_card(n: int, skip: set) -> dict | None:
 			_, nconst, director = best
 			person = (await query('SELECT * FROM names WHERE nconst = ?', (nconst,)))[0]
 			seen   = list(counts[nconst][0])
-			films  = await query(f'SELECT * FROM titles WHERE tconst IN ({",".join("?" * len(seen))}) ORDER BY votes DESC LIMIT 5', seen)
+			films  = await query(f'SELECT * FROM titles WHERE tconst IN ({",".join("?" * len(seen))}) ORDER BY start_year DESC, votes DESC', seen)
 			return {'kind': 'nm', 'id': nconst, 'person': person, 'films': films, 'count': len(seen), 'role': 'Director' if director else 'Actor'}
 
 	titles = await query(f"SELECT t.* FROM u.marks m JOIN titles t ON t.tconst = m.tconst WHERE m.user_id = :u AND m.mark = 'watched' AND m.tconst NOT IN (SELECT id FROM u.ratings WHERE user_id = :u AND kind = 'tt'){f' AND m.tconst NOT IN ({skip_tt})' if skip_tt else ''} ORDER BY t.votes DESC LIMIT 1", {'u': uid})
@@ -2413,7 +2413,7 @@ async def library_rows(tab: str, sort: str) -> list:
 @app.route('/library/fill', methods=['GET', 'POST'])
 @require()
 async def library_fill():
-	'''Fill In The Blanks: rate watched titles and often-watched people one card at a time. POST rates, skips or unmarks the current card and returns the next one.'''
+	'''Fill In The Blanks: rate watched titles and often-watched people one card at a time. POST rates or skips the current card and returns the next one.'''
 
 	form = await request.form if request.method == 'POST' else {}
 	skip = set(re.findall(r'(?:tt|nm)\d+', form.get('skip', '')))
@@ -2425,8 +2425,6 @@ async def library_fill():
 		async with user_db() as db:
 			if form.get('action') == 'rate' and 1 <= int(form.get('rating') or 0) <= 10:
 				await db.execute('INSERT OR REPLACE INTO ratings VALUES (?, ?, ?, ?, ?)', (g.user['id'], kind, item, int(form['rating']), time.time()))
-			elif form.get('action') == 'unseen' and kind == 'tt':
-				await db.execute("DELETE FROM marks WHERE user_id = ? AND tconst = ? AND mark = 'watched'", (g.user['id'], item))
 			elif form.get('action') == 'skip':
 				skip.add(f'{kind}{item}')
 			await db.commit()

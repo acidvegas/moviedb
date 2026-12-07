@@ -10,35 +10,30 @@
 	{% endfor %}
 	<div class="rounded-xl border border-zinc-800 p-4"><div class="text-2xl font-extrabold tabular-nums text-accent">{{ '%.2f' | format(counts.avg / 2) if counts.avg else '–' }}</div><div class="text-xs text-zinc-500">Average rating</div></div>
 </div>
-{% if tab in ('ratings', 'people') and histo %}
-{% set peak = histo.values() | max %}
-<div class="flex items-end gap-1 h-24 mb-6 max-w-md">
-	{% for i in range(1, 11) %}
-	<a href="/library?tab={{ tab }}{{ '' if stars == i else '&stars=' ~ i }}" class="group flex-1 flex flex-col items-center justify-end h-full" title="{{ '%g' | format(i / 2) }} ★: {{ histo.get(i, 0) }}">
-		<div class="w-full rounded-t {{ 'bg-accent' if stars == i or not stars else 'bg-zinc-700' }} group-hover:bg-accent" style="height: {{ (histo.get(i, 0) / peak * 100) | round }}%; min-height: 2px"></div>
-		<div class="text-[10px] text-zinc-500 mt-1">{{ '%g' | format(i / 2) }}</div>
-	</a>
-	{% endfor %}
-</div>
-{% endif %}
 <div class="flex flex-wrap items-center gap-2 mb-4 text-sm">
-	<span class="text-zinc-500">{{ '{:,}'.format(total) }} {{ 'people' if tab == 'people' else 'titles' }}{% if stars %} rated {{ '%g' | format(stars / 2) }} ★ <a href="/library?tab={{ tab }}" class="text-accent">clear</a>{% endif %}</span>
+	<span class="text-zinc-500">{{ '{:,}'.format(total) }} {{ 'people' if tab == 'people' else 'titles' }}</span>
 	{% if tab == 'ratings' and counts.blanks %}<a href="/library/fill" class="px-3 py-1.5 rounded-lg bg-accent text-black font-semibold hover:bg-accent-dim">Fill In The Blanks ({{ '{:,}'.format(counts.blanks) }})</a>{% endif %}
 	{% if tab != 'people' and mine.providers %}
 	<a href="/library?tab={{ tab }}&sort={{ sort }}&dir={{ sort_dir }}{{ '&stars=' ~ stars if stars else '' }}{{ '' if services else '&services=1' }}" class="px-3 py-1.5 rounded-lg {{ 'bg-emerald-500 text-black font-semibold' if services else 'bg-zinc-800 hover:bg-zinc-700' }}">{{ '✓ ' if services }}On my services</a>
 	{% endif %}
-	{% if tab != 'people' %}
 	<form action="/library" method="get" class="ml-auto flex items-center gap-2" hx-get="/library" hx-trigger="change" hx-target="main" hx-select="main" hx-push-url="true">
-		<input type="hidden" name="tab" value="{{ tab }}">{% if stars %}<input type="hidden" name="stars" value="{{ stars }}">{% endif %}{% if services %}<input type="hidden" name="services" value="1">{% endif %}
+		<input type="hidden" name="tab" value="{{ tab }}">{% if services %}<input type="hidden" name="services" value="1">{% endif %}
+		{% if tab in ('ratings', 'people') %}
+		<select name="stars" class="rounded-lg bg-zinc-900 border border-zinc-800 px-2 py-1.5">
+			<option value="">All ratings ({{ '{:,}'.format(histo.values() | sum) }})</option>
+			{% for i in range(10, 0, -1) %}<option value="{{ i }}" {{ 'selected' if stars == i }}>{{ '%g' | format(i / 2) }} ★ ({{ '{:,}'.format(histo.get(i, 0)) }})</option>{% endfor %}
+		</select>
+		{% elif stars %}<input type="hidden" name="stars" value="{{ stars }}">{% endif %}
+		{% if tab != 'people' %}
 		<select name="sort" class="rounded-lg bg-zinc-900 border border-zinc-800 px-2 py-1.5">
 			{% for s, label in [('added', 'Date added'), ('mine', 'My rating'), ('rating', 'IMDb rating'), ('votes', 'Popularity'), ('year', 'Year'), ('runtime', 'Runtime'), ('title', 'Title')] %}<option value="{{ s }}" {{ 'selected' if sort == s }}>{{ label }}</option>{% endfor %}
 		</select>
 		<select name="dir" class="rounded-lg bg-zinc-900 border border-zinc-800 px-2 py-1.5">
 			{% for d, label in [('desc', 'Descending'), ('asc', 'Ascending')] %}<option value="{{ d }}" {{ 'selected' if sort_dir == d }}>{{ label }}</option>{% endfor %}
 		</select>
+		{% endif %}
 	</form>
-	{% endif %}
-	<a href="/library/export.csv?tab={{ tab }}" hx-boost="false" class="{{ '' if tab != 'people' else 'ml-auto' }} px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700">CSV</a>
+	<a href="/library/export.csv?tab={{ tab }}" hx-boost="false" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700">CSV</a>
 	<a href="/library/export.json?tab={{ tab }}" hx-boost="false" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700">JSON</a>
 </div>
 {% if not rows %}<p class="text-zinc-500">Nothing here yet.</p>{% elif tab == 'people' %}
