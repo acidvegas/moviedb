@@ -6,16 +6,13 @@
 {% if card %}
 	{% if card.kind == 'tt' %}
 	<a href="/title/{{ fmt_id('tt', card.id) }}" class="block aspect-[2/3] rounded-2xl overflow-hidden bg-zinc-900 ring-1 ring-zinc-800">{{ poster(fmt_id('tt', card.id), 'w-full h-full object-cover') }}</a>
-	<div class="mt-3 text-center">
-		<div class="text-lg font-semibold leading-tight">{{ card.t.primary_title }}</div>
-		<div class="text-sm text-zinc-500">{{ years(card.t) }}</div>
+	<div class="mt-3 text-center" x-data="{desc: false}">
+		<div {% if card.overview %}@click="desc = !desc" class="cursor-pointer hover:text-accent"{% endif %}>
+			<div class="text-lg font-semibold leading-tight">{{ card.t.primary_title }}</div>
+			<div class="text-sm text-zinc-500">{{ years(card.t) }}</div>
+		</div>
+		{% if card.overview %}<p x-show="desc" x-cloak x-transition class="mt-2 text-sm text-zinc-400 leading-relaxed">{{ card.overview }}</p>{% endif %}
 	</div>
-	{% if card.overview %}
-	<details class="group mt-2 text-sm text-zinc-400">
-		<summary class="cursor-pointer list-none flex items-center justify-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-300"><svg class="w-3 h-3 transition group-open:rotate-90" fill="currentColor" viewBox="0 0 20 20"><path d="M7 5l6 5-6 5z"/></svg>Description</summary>
-		<p class="mt-2 leading-relaxed">{{ card.overview }}</p>
-	</details>
-	{% endif %}
 	{% else %}
 	<a href="/name/{{ fmt_id('nm', card.id) }}" class="block w-48 mx-auto aspect-[2/3] rounded-2xl overflow-hidden bg-zinc-900 ring-1 ring-zinc-800">{{ poster(fmt_id('nm', card.id), 'w-full h-full object-cover') }}</a>
 	<div class="mt-3 text-center">
@@ -32,17 +29,15 @@
 		{% endfor %}
 	</div>
 	{% endif %}
-	<div class="mt-4 flex justify-center" x-data="{h: 0}">
-		<div class="relative fill-stars leading-none select-none" @mouseleave="h = 0">
-			<div class="text-zinc-700">★★★★★</div>
-			<div class="absolute inset-y-0 left-0 overflow-hidden whitespace-nowrap pointer-events-none text-accent" :style="'width:' + (h * 10) + '%'" style="width: 0%">★★★★★</div>
-			<div class="absolute inset-0 flex">{% for i in range(1, 11) %}<button data-key="rate-{{ i }}" hx-post="/library/fill" hx-vals='{"action": "rate", "rating": {{ i }}}' @mouseenter="h = {{ i }}" class="flex-1 h-full" title="{{ '%g' | format(i / 2) }} stars"></button>{% endfor %}</div>
-		</div>
-	</div>
-	<div class="mt-4" x-data="{help: false}">
+	<div class="mt-4" x-data="{h: 0, help: false}">
 		<div class="flex items-center justify-center gap-3">
-			<button data-key="skip" hx-post="/library/fill" hx-vals='{"action": "skip"}' title="Skip" aria-label="Skip" class="w-12 h-12 flex items-center justify-center rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200"><svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M5 5.5v13a1 1 0 0 0 1.5.86L16 13.6V18a1 1 0 0 0 2 0V6a1 1 0 0 0-2 0v4.4L6.5 4.64A1 1 0 0 0 5 5.5z"/></svg></button>
-			<button type="button" @click="help = !help" title="Help" aria-label="Help" class="w-12 h-12 flex items-center justify-center rounded-full text-lg font-bold" :class="help ? 'bg-accent text-black' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'">?</button>
+			<button data-key="skip" hx-post="/library/fill" hx-vals='{"action": "skip"}' title="Skip" aria-label="Skip" class="fill-btn fill-skip"><svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M5 5.5v13a1 1 0 0 0 1.5.86L16 13.6V18a1 1 0 0 0 2 0V6a1 1 0 0 0-2 0v4.4L6.5 4.64A1 1 0 0 0 5 5.5z"/></svg></button>
+			<div class="relative fill-stars leading-none select-none" @mouseleave="h = 0">
+				<div class="text-zinc-700">★★★★★</div>
+				<div class="absolute inset-y-0 left-0 overflow-hidden whitespace-nowrap pointer-events-none text-accent" :style="'width:' + (h * 10) + '%'" style="width: 0%">★★★★★</div>
+				<div class="absolute inset-0 flex">{% for i in range(1, 11) %}<button data-key="rate-{{ i }}" hx-post="/library/fill" hx-vals='{"action": "rate", "rating": {{ i }}}' @mouseenter="h = {{ i }}" class="flex-1 h-full" title="{{ '%g' | format(i / 2) }} stars"></button>{% endfor %}</div>
+			</div>
+			<button type="button" @click="help = !help" title="Help" aria-label="Help" class="fill-btn fill-help text-lg font-bold" :class="help && 'is-open'">?</button>
 		</div>
 		<div x-show="help" x-cloak x-transition class="mt-4 rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
 			<div class="text-center">

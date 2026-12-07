@@ -18,4 +18,10 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 @media (min-width: 768px) { .home-card { width: calc((100% - 5rem) / 6); } }
 #fill { animation: fill-in .2s ease-out; }
 @keyframes fill-in { from { opacity: 0; transform: translateY(10px); } }
-.fill-stars { font-size: 3.25rem; }
+.fill-stars { font-size: clamp(2rem, 10vw, 3.25rem); }
+.fill-btn { width: 3rem; height: 3rem; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 9999px; transition: background-color .15s, color .15s; }
+.fill-skip { background: rgba(244, 63, 94, .15); color: #fb7185; }
+.fill-skip:hover { background: rgba(244, 63, 94, .3); }
+.fill-help { background: rgba(14, 165, 233, .15); color: #38bdf8; }
+.fill-help:hover { background: rgba(14, 165, 233, .3); }
+.fill-help.is-open { background: #0ea5e9; color: #000; }
