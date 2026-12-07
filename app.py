@@ -333,7 +333,7 @@ async def fetch_tmdb(imdb_id: str, key: str) -> str | None:
 
 async def fill_card(n: int, skip: set) -> dict | None:
 	'''
-	Pick the next Fill In The Blanks card: every 5th card is the unrated director or actor you have watched most (with their watched titles, newest first), the rest are watched titles with no rating, most voted first. Skipped cards come back once everything else is done.
+	Pick the next Fill In The Blanks card: every 5th card is a random unrated director or actor you have watched often (with their watched titles, newest first), the rest are random watched titles with no rating. Skipped cards come back once everything else is done.
 
 	:param n: Number of cards shown so far
 	:param skip: Ids skipped this visit (tt... and nm...)
@@ -353,14 +353,14 @@ async def fill_card(n: int, skip: set) -> dict | None:
 				if r['nconst'] not in rated:
 					films, director = counts.get(r['nconst'], (set(), 0))
 					counts[r['nconst']] = (films | {r['tconst']}, director or r['director'])
-		if best := max(((len(f), k, d) for k, (f, d) in counts.items() if (d and len(f) >= 3) or len(f) >= 4), default=None):
-			_, nconst, director = best
+		if people := [(k, d) for k, (f, d) in counts.items() if (d and len(f) >= 3) or len(f) >= 4]:
+			nconst, director = random.choice(people)
 			person = (await query('SELECT * FROM names WHERE nconst = ?', (nconst,)))[0]
 			seen   = list(counts[nconst][0])
 			films  = await query(f'SELECT * FROM titles WHERE tconst IN ({",".join("?" * len(seen))}) ORDER BY start_year DESC, votes DESC', seen)
 			return {'kind': 'nm', 'id': nconst, 'person': person, 'films': films, 'count': len(seen), 'role': 'Director' if director else 'Actor'}
 
-	titles = await query(f"SELECT t.* FROM u.marks m JOIN titles t ON t.tconst = m.tconst WHERE m.user_id = :u AND m.mark = 'watched' AND m.tconst NOT IN (SELECT id FROM u.ratings WHERE user_id = :u AND kind = 'tt'){f' AND m.tconst NOT IN ({skip_tt})' if skip_tt else ''} ORDER BY t.votes DESC LIMIT 1", {'u': uid})
+	titles = await query(f"SELECT t.* FROM u.marks m JOIN titles t ON t.tconst = m.tconst WHERE m.user_id = :u AND m.mark = 'watched' AND m.tconst NOT IN (SELECT id FROM u.ratings WHERE user_id = :u AND kind = 'tt'){f' AND m.tconst NOT IN ({skip_tt})' if skip_tt else ''} ORDER BY random() LIMIT 1", {'u': uid})
 
 	if titles:
 		return {'kind': 'tt', 'id': titles[0]['tconst'], 't': titles[0], 'overview': (await tmdb_details(fmt_id('tt', titles[0]['tconst'])) or {}).get('overview')}
