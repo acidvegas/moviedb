@@ -7,6 +7,7 @@ import functools
 import hashlib
 import hmac
 import io
+import ipaddress
 import json
 import math
 import os
@@ -21,7 +22,7 @@ import zipfile
 
 import xml.etree.ElementTree as ElementTree
 
-from contextlib   import asynccontextmanager
+from contextlib   import asynccontextmanager, nullcontext
 from datetime     import datetime
 from html         import unescape
 from pathlib      import Path
@@ -71,6 +72,10 @@ BACKUP_TABLES = ('users', 'user_settings', 'subtitle_keys', 'lists', 'list_items
 OS_AGENT     = 'MovieDB v1.0'
 WEEK         = 7 * 86400
 SESSION_AGE  = 365 * 86400
+LOGIN_FAILS  = 10 # failed logins per IP or username before a lockout
+LOGIN_WINDOW = 900 # lockout window in seconds
+SUB_MAX      = 5_000_000 # largest unpacked subtitle file
+LB_MAX       = 50_000_000 # largest unpacked Letterboxd export CSV
 CAPTCHA      = {'A': '0,12 4,0 8,12;1.5,7.5 6.5,7.5', 'C': '8,1.5 6,0 2,0 0,3 0,9 2,12 6,12 8,10.5', 'D': '0,0 0,12 5,12 8,9 8,3 5,0 0,0', 'E': '8,0 0,0 0,12 8,12;0,6 6,6', 'F': '8,0 0,0 0,12;0,6 6,6', 'G': '8,1.5 6,0 2,0 0,3 0,9 2,12 6,12 8,10 8,7 5,7', 'H': '0,0 0,12;8,0 8,12;0,6 8,6', 'J': '8,0 8,9 6,12 2,12 0,9', 'K': '0,0 0,12;8,0 0,7;3,5 8,12', 'M': '0,12 0,0 4,7 8,0 8,12', 'N': '0,12 0,0 8,12 8,0', 'P': '0,12 0,0 6,0 8,2 8,4 6,6 0,6', 'R': '0,12 0,0 6,0 8,2 8,4 6,6 0,6;4,6 8,12', 'T': '0,0 8,0;4,0 4,12', 'U': '0,0 0,9 2,12 6,12 8,9 8,0', 'V': '0,0 4,12 8,0', 'W': '0,0 2,12 4,5 6,12 8,0', 'X': '0,0 8,12;8,0 0,12', 'Y': '0,0 4,6 8,0;4,6 4,12', '3': '0,1 2,0 6,0 8,2 8,4 6,6 3,6;6,6 8,8 8,10 6,12 2,12 0,11', '4': '6,12 6,0 0,8 8,8', '6': '7,0 3,0 0,4 0,10 2,12 6,12 8,10 8,8 6,6 2,6 0,8', '7': '0,0 8,0 3,12', '9': '8,4 6,6 2,6 0,4 0,2 2,0 6,0 8,2 8,8 5,12 1,12'}
 STREAM_SITES = [
 	('1Shows',       'https://www.1shows.org',         '/movies/{tmdb}',               '/tv/{tmdb}',               None),
@@ -133,9 +138,21 @@ CREATE TABLE IF NOT EXISTS subtitles       (tconst INTEGER PRIMARY KEY, data TEX
 '''
 
 app        = Quart(__name__, static_folder='static', template_folder='templates')
-state      = {'session': None, 'update': None, 'lb': {}, 'precache': {}, 'subs': {}, 'images': None, 'images_at': 0.0, 'tmdb_last': 0.0, 'tmdb_lock': None, 'os_tokens': {}, 'captchas': {}, 'tmdb_scores': {}, 'backfill': {}}
+state      = {'session': None, 'update': None, 'lb': {}, 'precache': {}, 'subs': {}, 'images': None, 'images_at': 0.0, 'tmdb_last': 0.0, 'tmdb_lock': None, 'os_tokens': {}, 'captchas': {}, 'tmdb_scores': {}, 'backfill': {}, 'login_fails': {}}
 poster_sem = asyncio.Semaphore(4)
 tasks      = set()
+
+
+class PublicResolver(aiohttp.ThreadedResolver):
+	'''DNS resolver that drops private, loopback and link-local addresses, so user-supplied URLs cannot reach internal services.'''
+
+	async def resolve(self, host: str, *args, **kwargs) -> list:
+		'''Resolve a host, keeping only public addresses.'''
+
+		if not (hosts := [h for h in await super().resolve(host, *args, **kwargs) if ipaddress.ip_address(h['host']).is_global]):
+			raise OSError(f'{host} does not resolve to a public address')
+
+		return hosts
 
 
 def captcha_new() -> str:
@@ -425,6 +442,8 @@ async def letterboxd_import(user_id: int, data: bytes):
 			def read(name: str) -> list:
 				if name not in archive.namelist():
 					raise RuntimeError(f'{name} not found in export zip')
+				if archive.getinfo(name).file_size > LB_MAX:
+					raise RuntimeError(f'{name} is too large')
 				rows = csv.DictReader(io.TextIOWrapper(archive.open(name), encoding='utf-8'))
 				return [(row['Letterboxd URI'], f"{row['Name']} ({row['Year']})" if row.get('Year') else row['Name'], round(float(row['Rating']) * 2) if row.get('Rating') else None) for row in sorted(rows, key=lambda row: row.get('Date', ''), reverse=True)]
 
@@ -1160,6 +1179,8 @@ async def subtitle_download(tconst: int, provider: str, sub_id: str, release: st
 			ep = await subtitle_target(tconst)
 			if ep and len(names) > 1:
 				names = [n for n in names if re.search(rf'(?i)s0*{ep["season"]}\s*e0*{ep["episode"]}(?!\d)|\b{ep["season"]}x0*{ep["episode"]}(?!\d)', n)] or names
+			if archive.getinfo(names[0]).file_size > SUB_MAX:
+				raise RuntimeError('SubDL subtitle is too large')
 			body = archive.read(names[0])
 	elif provider == 'os':
 		candidates = [a for a in (accounts if accounts is not None else await subtitle_accounts()) if a['provider'] == 'os']
@@ -1768,19 +1789,20 @@ async def torrent_search(tconst: int) -> tuple:
 	kind  = 'tvsearch' if rows[0]['parent'] or rows[0]['type'] in ('tvSeries', 'tvMiniSeries') else 'movie'
 	items = []
 
-	for offset in range(0, 1000, 100):
-		try:
-			async with state['session'].get(url, params={'t': kind, 'imdbid': fmt_id('tt', rows[0]['parent'] or tconst), 'offset': offset}, headers={'User-Agent': USER_AGENT} | auth) as response:
-				if response.status != 200:
-					raise RuntimeError(f'bitmagnet returned HTTP {response.status}')
-				page = ElementTree.fromstring(await response.read()).findall('./channel/item')
-		except (aiohttp.ClientError, asyncio.TimeoutError, ElementTree.ParseError) as e:
-			raise RuntimeError(f'bitmagnet request failed: {type(e).__name__}') from e
-		for item in page:
-			attrs = {a.get('name'): a.get('value') for a in item.findall('{http://torznab.com/schemas/2015/feed}attr')}
-			items.append({'title': item.findtext('title'), 'size': int(attrs.get('size') or 0), 'seeders': int(attrs.get('seeders') or 0), 'leechers': int(attrs.get('leechers') or 0), 'resolution': attrs.get('resolution'), 'magnet': attrs.get('magneturl')})
-		if len(page) < 100:
-			break
+	async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), connector=aiohttp.TCPConnector(resolver=PublicResolver())) if own else nullcontext(state['session'])) as session:
+		for offset in range(0, 1000, 100):
+			try:
+				async with session.get(url, params={'t': kind, 'imdbid': fmt_id('tt', rows[0]['parent'] or tconst), 'offset': offset}, headers={'User-Agent': USER_AGENT} | auth) as response:
+					if response.status != 200:
+						raise RuntimeError(f'bitmagnet returned HTTP {response.status}')
+					page = ElementTree.fromstring(await response.read()).findall('./channel/item')
+			except (aiohttp.ClientError, asyncio.TimeoutError, ElementTree.ParseError) as e:
+				raise RuntimeError(f'bitmagnet request failed: {type(e).__name__}') from e
+			for item in page:
+				attrs = {a.get('name'): a.get('value') for a in item.findall('{http://torznab.com/schemas/2015/feed}attr')}
+				items.append({'title': item.findtext('title'), 'size': int(attrs.get('size') or 0), 'seeders': int(attrs.get('seeders') or 0), 'leechers': int(attrs.get('leechers') or 0), 'resolution': attrs.get('resolution'), 'magnet': attrs.get('magneturl')})
+			if len(page) < 100:
+				break
 
 	return sorted(items, key=lambda t: -t['seeders'])[:10], len(items), f'{base}/webui/torrents?{urlencode({"query": rows[0]["show"] or rows[0]["primary_title"]})}' if more else None
 
@@ -1870,6 +1892,17 @@ async def startup():
 
 
 @app.before_request
+async def check_origin():
+	'''Refuse POSTs sent from another site or subdomain.'''
+
+	if request.method == 'POST':
+		site   = request.headers.get('Sec-Fetch-Site')
+		origin = request.headers.get('Origin')
+		if (site and site not in ('same-origin', 'none')) or (not site and origin and urlsplit(origin).netloc != request.host):
+			abort(403)
+
+
+@app.before_request
 async def load_user():
 	'''Look up the logged-in account from the session cookie.'''
 
@@ -1879,6 +1912,20 @@ async def load_user():
 		async with user_db() as db:
 			rows = await db.execute_fetchall('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires > ? AND u.approved = 1', (hashlib.sha256(token.encode()).hexdigest(), time.time()))
 		g.user = rows[0] if rows else None
+
+
+@app.after_request
+async def security_headers(response: Response) -> Response:
+	'''Add security headers to every response.'''
+
+	response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+	response.headers.setdefault('X-Frame-Options', 'DENY')
+	response.headers.setdefault('Referrer-Policy', 'same-origin')
+
+	if request.scheme == 'https':
+		response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000')
+
+	return response
 
 
 @app.after_serving
@@ -2141,7 +2188,9 @@ async def tmdb_image(size: str, filename: str):
 	path = IMAGE_DIR / 'tmdb' / size / filename
 
 	if path.exists() or await download(f'https://image.tmdb.org/t/p/{size}/{filename}', path):
-		return await send_file(path, cache_timeout=30 * 86400)
+		response = await send_file(path, cache_timeout=30 * 86400)
+		response.headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+		return response
 
 	return Response(PLACEHOLDER, mimetype='image/svg+xml', headers={'Cache-Control': 'no-store'})
 
@@ -2459,11 +2508,21 @@ async def login():
 		name = form.get('name', '').strip()
 		dest = form.get('next', '/')
 
+		now    = time.time()
+		fails  = state['login_fails']
+		keys   = (('ip', request.remote_addr), ('name', name.lower()))
+		recent = {key: [t for t in fails.get(key, []) if t > now - LOGIN_WINDOW] for key in keys}
+
 		async with user_db() as db:
 			rows = await db.execute_fetchall('SELECT * FROM users WHERE name = ?', (name,))
 
-		if not rows or not await asyncio.to_thread(password_check, form.get('password', ''), rows[0]['password']):
+		if any(len(times) >= LOGIN_FAILS for times in recent.values()):
+			error = 'Too many failed logins, try again in 15 minutes'
+		elif not rows or not await asyncio.to_thread(password_check, form.get('password', ''), rows[0]['password']):
 			error = 'Wrong username or password'
+			if len(fails) > 10_000:
+				fails.clear()
+			fails.update({key: times + [now] for key, times in recent.items()})
 		elif not rows[0]['approved']:
 			error = 'Your account is waiting for admin approval'
 		else:
@@ -2472,8 +2531,8 @@ async def login():
 				await db.execute('DELETE FROM sessions WHERE expires < ?', (time.time(),))
 				await db.execute('INSERT INTO sessions VALUES (?, ?, ?)', (hashlib.sha256(token.encode()).hexdigest(), rows[0]['id'], time.time() + SESSION_AGE))
 				await db.commit()
-			response = redirect(dest if dest.startswith('/') and not dest.startswith('//') else '/')
-			response.set_cookie('session', token, max_age=SESSION_AGE, httponly=True, samesite='Lax')
+			response = redirect(dest if dest.startswith('/') and not dest.startswith('//') and '\\' not in dest else '/')
+			response.set_cookie('session', token, max_age=SESSION_AGE, httponly=True, samesite='Lax', secure=request.scheme == 'https')
 			return response
 
 	return await render_template('login.html', error=error, name=name, next=dest)
@@ -2995,6 +3054,10 @@ async def title_subs(tconst: int):
 	try:
 		if request.method == 'POST':
 			form = await request.form
+			async with user_db() as db:
+				cached = await db.execute_fetchall('SELECT data FROM subtitles WHERE tconst = ?', (tconst,))
+			if not any(r['provider'] == form.get('provider') and r['id'] == form.get('id') and r['release'] == form.get('release') for r in (json.loads(cached[0]['data']) if cached else None) or []):
+				abort(400)
 			await subtitle_download(tconst, form['provider'], form['id'], form['release'])
 		elif request.args.get('search'):
 			await subtitle_search(tconst)
