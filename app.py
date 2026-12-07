@@ -331,6 +331,43 @@ async def fetch_tmdb(imdb_id: str, key: str) -> str | None:
 	return None
 
 
+async def fill_card(n: int, skip: set) -> dict | None:
+	'''
+	Pick the next Fill In The Blanks card: every 5th card is the unrated director or actor you have watched most, the rest are watched titles with no rating, most voted first. Skipped cards come back once everything else is done.
+
+	:param n: Number of cards shown so far
+	:param skip: Ids skipped this visit (tt... and nm...)
+	'''
+
+	uid     = g.user['id']
+	skip_tt = ','.join(str(int(i[2:])) for i in skip if i.startswith('tt'))
+
+	if n % 5 == 4:
+		async with user_db() as db:
+			watched = [r['tconst'] for r in await db.execute_fetchall("SELECT tconst FROM marks WHERE user_id = ? AND mark = 'watched'", (uid,))]
+			rated   = {r['id'] for r in await db.execute_fetchall("SELECT id FROM ratings WHERE user_id = ? AND kind = 'nm'", (uid,))} | {int(i[2:]) for i in skip if i.startswith('nm')}
+		counts = {}
+		for chunk in (watched[i:i + 5000] for i in range(0, len(watched), 5000)):
+			ph = ','.join('?' * len(chunk))
+			for r in await query(f"SELECT c.nconst, c.tconst, 1 AS director FROM crew c JOIN titles t ON t.tconst = c.tconst WHERE c.role = 'director' AND t.type IN ('movie', 'tvMovie') AND c.tconst IN ({ph}) UNION SELECT nconst, tconst, 0 FROM principals WHERE ordering <= 4 AND category IN ('actor', 'actress') AND tconst IN ({ph})", chunk * 2):
+				if r['nconst'] not in rated:
+					films, director = counts.get(r['nconst'], (set(), 0))
+					counts[r['nconst']] = (films | {r['tconst']}, director or r['director'])
+		if best := max(((len(f), k, d) for k, (f, d) in counts.items() if (d and len(f) >= 3) or len(f) >= 4), default=None):
+			_, nconst, director = best
+			person = (await query('SELECT * FROM names WHERE nconst = ?', (nconst,)))[0]
+			seen   = list(counts[nconst][0])
+			films  = await query(f'SELECT * FROM titles WHERE tconst IN ({",".join("?" * len(seen))}) ORDER BY votes DESC LIMIT 5', seen)
+			return {'kind': 'nm', 'id': nconst, 'person': person, 'films': films, 'count': len(seen), 'role': 'Director' if director else 'Actor'}
+
+	titles = await query(f"SELECT t.* FROM u.marks m JOIN titles t ON t.tconst = m.tconst WHERE m.user_id = :u AND m.mark = 'watched' AND m.tconst NOT IN (SELECT id FROM u.ratings WHERE user_id = :u AND kind = 'tt'){f' AND m.tconst NOT IN ({skip_tt})' if skip_tt else ''} ORDER BY t.votes DESC LIMIT 1", {'u': uid})
+
+	if titles:
+		return {'kind': 'tt', 'id': titles[0]['tconst'], 't': titles[0]}
+
+	return await fill_card(n, set()) if skip else None
+
+
 def fmt_id(prefix: str, value: int) -> str:
 	'''
 	Format an integer id back to an IMDb identifier.
@@ -2306,7 +2343,7 @@ async def library():
 	size = 96
 
 	async with user_db() as db:
-		counts = (await db.execute_fetchall("SELECT (SELECT count(*) FROM marks WHERE user_id = :u AND mark = 'watched') AS watched, (SELECT count(*) FROM marks WHERE user_id = :u AND mark = 'watchlist') AS watchlist, (SELECT count(*) FROM ratings WHERE user_id = :u AND kind = 'tt') AS rated, (SELECT count(*) FROM ratings WHERE user_id = :u AND kind = 'nm') AS people, (SELECT avg(rating) FROM ratings WHERE user_id = :u AND kind = 'tt') AS avg", {'u': g.user['id']}))[0]
+		counts = (await db.execute_fetchall("SELECT (SELECT count(*) FROM marks WHERE user_id = :u AND mark = 'watched') AS watched, (SELECT count(*) FROM marks WHERE user_id = :u AND mark = 'watchlist') AS watchlist, (SELECT count(*) FROM ratings WHERE user_id = :u AND kind = 'tt') AS rated, (SELECT count(*) FROM ratings WHERE user_id = :u AND kind = 'nm') AS people, (SELECT avg(rating) FROM ratings WHERE user_id = :u AND kind = 'tt') AS avg, (SELECT count(*) FROM marks WHERE user_id = :u AND mark = 'watched' AND tconst NOT IN (SELECT id FROM ratings WHERE user_id = :u AND kind = 'tt')) AS blanks", {'u': g.user['id']}))[0]
 		histo  = {r['rating']: r['count'] for r in await db.execute_fetchall("SELECT rating, count(*) AS count FROM ratings WHERE user_id = ? AND kind = ? GROUP BY rating", (g.user['id'], 'nm' if tab == 'people' else 'tt'))}
 
 	return await render_template('library.html', tab=tab, sort=sort, sort_dir=request.args.get('dir', 'asc' if sort == 'title' else 'desc'), rows=rows[(page - 1) * size:page * size], total=len(rows), page=page, has_next=len(rows) > page * size, counts=counts, histo=histo, stars=request.args.get('stars', type=int), services=request.args.get('services') == '1')
@@ -2371,6 +2408,35 @@ async def library_rows(tab: str, sort: str) -> list:
 		{extra}
 		ORDER BY {order}, t.votes DESC
 	''', ((stars,) if stars and tab == 'ratings' else ()) + tuple(services))
+
+
+@app.route('/library/fill', methods=['GET', 'POST'])
+@require()
+async def library_fill():
+	'''Fill In The Blanks: rate watched titles and often-watched people one card at a time. POST rates, skips or unmarks the current card and returns the next one.'''
+
+	form = await request.form if request.method == 'POST' else {}
+	skip = set(re.findall(r'(?:tt|nm)\d+', form.get('skip', '')))
+	n    = int(form.get('n', -1)) + 1 if form else 0
+	kind = form.get('kind')
+	item = int(form['id']) if form.get('id', '').isdigit() else 0
+
+	if form and kind in ('tt', 'nm') and item:
+		async with user_db() as db:
+			if form.get('action') == 'rate' and 1 <= int(form.get('rating') or 0) <= 10:
+				await db.execute('INSERT OR REPLACE INTO ratings VALUES (?, ?, ?, ?, ?)', (g.user['id'], kind, item, int(form['rating']), time.time()))
+			elif form.get('action') == 'unseen' and kind == 'tt':
+				await db.execute("DELETE FROM marks WHERE user_id = ? AND tconst = ? AND mark = 'watched'", (g.user['id'], item))
+			elif form.get('action') == 'skip':
+				skip.add(f'{kind}{item}')
+			await db.commit()
+
+	async with user_db() as db:
+		left = (await db.execute_fetchall("SELECT count(*) AS n FROM marks WHERE user_id = :u AND mark = 'watched' AND tconst NOT IN (SELECT id FROM ratings WHERE user_id = :u AND kind = 'tt')", {'u': g.user['id']}))[0]['n']
+
+	page = {'card': await fill_card(n, skip), 'n': n, 'skip': ','.join(sorted(skip)), 'left': left}
+
+	return await render_template('_fill_card.html' if form else 'fill.html', **page)
 
 
 @app.route('/list/<int:list_id>')

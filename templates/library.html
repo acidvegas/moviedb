@@ -23,6 +23,7 @@
 {% endif %}
 <div class="flex flex-wrap items-center gap-2 mb-4 text-sm">
 	<span class="text-zinc-500">{{ '{:,}'.format(total) }} {{ 'people' if tab == 'people' else 'titles' }}{% if stars %} rated {{ '%g' | format(stars / 2) }} ★ <a href="/library?tab={{ tab }}" class="text-accent">clear</a>{% endif %}</span>
+	{% if tab == 'ratings' and counts.blanks %}<a href="/library/fill" class="px-3 py-1.5 rounded-lg bg-accent text-black font-semibold hover:bg-accent-dim">Fill In The Blanks ({{ '{:,}'.format(counts.blanks) }})</a>{% endif %}
 	{% if tab != 'people' and mine.providers %}
 	<a href="/library?tab={{ tab }}&sort={{ sort }}&dir={{ sort_dir }}{{ '&stars=' ~ stars if stars else '' }}{{ '' if services else '&services=1' }}" class="px-3 py-1.5 rounded-lg {{ 'bg-emerald-500 text-black font-semibold' if services else 'bg-zinc-800 hover:bg-zinc-700' }}">{{ '✓ ' if services }}On my services</a>
 	{% endif %}

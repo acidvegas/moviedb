@@ -16,3 +16,6 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .home-card { width: calc((100% - 1rem) / 2); }
 @media (min-width: 640px) { .home-card { width: calc((100% - 3rem) / 4); } }
 @media (min-width: 768px) { .home-card { width: calc((100% - 5rem) / 6); } }
+#fill { animation: fill-in .2s ease-out; }
+@keyframes fill-in { from { opacity: 0; transform: translateY(10px); } }
+.fill-stars { font-size: 3.25rem; }

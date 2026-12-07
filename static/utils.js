@@ -149,6 +149,7 @@ document.addEventListener('keydown', e => {
 	else if (key === 'l') clickIn('[data-key="watchlist"]');
 	else if (key === 'f') clickIn('[data-key="follow"]');
 	else if (key === 't') clickIn('[data-key="trailer"]');
+	else if (key === ' ' && document.querySelector('[data-key="skip"]')) { e.preventDefault(); clickIn('[data-key="skip"]'); }
 	else if (digit === 0) clickIn('[data-key="clear-rating"]');
 	else if (digit >= 1 && digit <= 5) clickIn(`[data-key="rate-${digit * 2 - (e.shiftKey ? 1 : 0)}"]`);
 });
