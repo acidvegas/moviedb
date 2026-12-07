@@ -363,7 +363,7 @@ async def fill_card(n: int, skip: set) -> dict | None:
 	titles = await query(f"SELECT t.* FROM u.marks m JOIN titles t ON t.tconst = m.tconst WHERE m.user_id = :u AND m.mark = 'watched' AND m.tconst NOT IN (SELECT id FROM u.ratings WHERE user_id = :u AND kind = 'tt'){f' AND m.tconst NOT IN ({skip_tt})' if skip_tt else ''} ORDER BY t.votes DESC LIMIT 1", {'u': uid})
 
 	if titles:
-		return {'kind': 'tt', 'id': titles[0]['tconst'], 't': titles[0]}
+		return {'kind': 'tt', 'id': titles[0]['tconst'], 't': titles[0], 'overview': (await tmdb_details(fmt_id('tt', titles[0]['tconst'])) or {}).get('overview')}
 
 	return await fill_card(n, set()) if skip else None
 
