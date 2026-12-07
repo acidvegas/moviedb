@@ -72,7 +72,7 @@ BACKUP_TABLES = ('users', 'user_settings', 'subtitle_keys', 'lists', 'list_items
 OS_AGENT     = 'MovieDB v1.0'
 WEEK         = 7 * 86400
 SESSION_AGE  = 365 * 86400
-LOGIN_FAILS  = 10 # failed logins per IP or username before a lockout
+LOGIN_FAILS  = 10 # failed logins per IP before a lockout
 LOGIN_WINDOW = 900 # lockout window in seconds
 SUB_MAX      = 5_000_000 # largest unpacked subtitle file
 LB_MAX       = 50_000_000 # largest unpacked Letterboxd export CSV
@@ -2510,19 +2510,18 @@ async def login():
 
 		now    = time.time()
 		fails  = state['login_fails']
-		keys   = (('ip', request.remote_addr), ('name', name.lower()))
-		recent = {key: [t for t in fails.get(key, []) if t > now - LOGIN_WINDOW] for key in keys}
+		recent = [t for t in fails.get(request.remote_addr, []) if t > now - LOGIN_WINDOW]
 
 		async with user_db() as db:
 			rows = await db.execute_fetchall('SELECT * FROM users WHERE name = ?', (name,))
 
-		if any(len(times) >= LOGIN_FAILS for times in recent.values()):
+		if len(recent) >= LOGIN_FAILS:
 			error = 'Too many failed logins, try again in 15 minutes'
 		elif not rows or not await asyncio.to_thread(password_check, form.get('password', ''), rows[0]['password']):
 			error = 'Wrong username or password'
 			if len(fails) > 10_000:
 				fails.clear()
-			fails.update({key: times + [now] for key, times in recent.items()})
+			fails[request.remote_addr] = recent + [now]
 		elif not rows[0]['approved']:
 			error = 'Your account is waiting for admin approval'
 		else:
