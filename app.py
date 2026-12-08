@@ -78,14 +78,12 @@ SUB_MAX      = 5_000_000 # largest unpacked subtitle file
 LB_MAX       = 50_000_000 # largest unpacked Letterboxd export CSV
 CAPTCHA      = {'A': '0,12 4,0 8,12;1.5,7.5 6.5,7.5', 'C': '8,1.5 6,0 2,0 0,3 0,9 2,12 6,12 8,10.5', 'D': '0,0 0,12 5,12 8,9 8,3 5,0 0,0', 'E': '8,0 0,0 0,12 8,12;0,6 6,6', 'F': '8,0 0,0 0,12;0,6 6,6', 'G': '8,1.5 6,0 2,0 0,3 0,9 2,12 6,12 8,10 8,7 5,7', 'H': '0,0 0,12;8,0 8,12;0,6 8,6', 'J': '8,0 8,9 6,12 2,12 0,9', 'K': '0,0 0,12;8,0 0,7;3,5 8,12', 'M': '0,12 0,0 4,7 8,0 8,12', 'N': '0,12 0,0 8,12 8,0', 'P': '0,12 0,0 6,0 8,2 8,4 6,6 0,6', 'R': '0,12 0,0 6,0 8,2 8,4 6,6 0,6;4,6 8,12', 'T': '0,0 8,0;4,0 4,12', 'U': '0,0 0,9 2,12 6,12 8,9 8,0', 'V': '0,0 4,12 8,0', 'W': '0,0 2,12 4,5 6,12 8,0', 'X': '0,0 8,12;8,0 0,12', 'Y': '0,0 4,6 8,0;4,6 4,12', '3': '0,1 2,0 6,0 8,2 8,4 6,6 3,6;6,6 8,8 8,10 6,12 2,12 0,11', '4': '6,12 6,0 0,8 8,8', '6': '7,0 3,0 0,4 0,10 2,12 6,12 8,10 8,8 6,6 2,6 0,8', '7': '0,0 8,0 3,12', '9': '8,4 6,6 2,6 0,4 0,2 2,0 6,0 8,2 8,8 5,12 1,12'}
 STREAM_SITES = [
-	('1Shows',       'https://www.1shows.org',         '/movies/{tmdb}',               '/tv/{tmdb}',               None),
-	('321Movies',    'https://321movies.co.uk',        '/movie/{tmdb}',                '/tv/{tmdb}',               None),
-	('67movies',     'https://67movies.st',            '/details/movie/{tmdb}',        '/details/tv/{tmdb}',       None),
+	('321Movies',    'https://321movies.xyz',          '/movie/{tmdb}',                '/tv/{tmdb}',               None),
 	('7reels',       'https://7reels.cc',              None,                           None,                       '/search?q={q}'),
 	('ApexMovies',   'https://apexmovies.net',         None,                           None,                       '/?s={q}'),
 	('Bcine',        'https://freekz.to',              '/movie/{tmdb}',                '/tv/{tmdb}',               None),
 	('Bingeflix',    'https://bingeflix.tv',           '/movie/{tmdb}/details',        '/tv/{tmdb}/details',       '/search?q={q}'),
-	('Cinecat',      'https://cinecat.eu',             '/media/tmdb-movie-{tmdb}',     '/media/tmdb-tv-{tmdb}',    None),
+	('Catflix',      'https://catflix.mov',            '/media/tmdb-movie-{tmdb}',     '/media/tmdb-tv-{tmdb}',    None),
 	('Cinejoy',      'https://cinejoy.pk',             '/watch/movie/{tmdb}',          '/watch/tv/{tmdb}/1/1',     '/search/{q}'),
 	('Cinema.army',  'https://cinema.army',            None,                           None,                       '/search?q={q}'),
 	('CineWave',     'https://watch.cinewave.qzz.io',  '/details/movie/{tmdb}',        '/details/tv/{tmdb}',       None),
@@ -101,7 +99,7 @@ STREAM_SITES = [
 	('Mapple',       'https://mapple.fun',             '/movie/{tmdb}',                '/tv/{tmdb}',               None),
 	('Movish',       'https://movish.to',              None,                           None,                       '/search/{q}'),
 	('PressPlay',    'https://pressplayz.top',         '/watch/movie/{tmdb}',          '/watch/tv/{tmdb}',         None),
-	('Redflix',      'https://redflix.one',            '/play?id={tmdb}&type=movie',   None,                       None),
+	('Redflix',      'https://redflix.ac',             '/play?id={tmdb}&type=movie',   None,                       None),
 	('Reelix',       'https://reelix.ac',              None,                           None,                       '/search/{q}'),
 	('Screenopps',   'https://screenopps.com',         '/details/movie/{tmdb}/1',      '/details/tv/{tmdb}/1',     None),
 	('Shiopa',       'https://shiopa.com',             '/watch/{tmdb}?type=movie',     '/watch/{tmdb}?type=tv',    None),
