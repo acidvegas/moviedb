@@ -13,7 +13,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 8g
-    pids_limit: 128
+    pids_limit: 1024
     ports:
       - 127.0.0.1:20000:5000
     volumes:

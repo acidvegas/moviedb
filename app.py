@@ -138,6 +138,9 @@ CREATE TABLE IF NOT EXISTS subtitles       (tconst INTEGER PRIMARY KEY, data TEX
 app        = Quart(__name__, static_folder='static', template_folder='templates')
 state      = {'session': None, 'update': None, 'lb': {}, 'precache': {}, 'subs': {}, 'images': None, 'images_at': 0.0, 'tmdb_last': 0.0, 'tmdb_lock': None, 'os_tokens': {}, 'captchas': {}, 'tmdb_scores': {}, 'backfill': {}, 'login_fails': {}}
 poster_sem = asyncio.Semaphore(4)
+imdb_sem   = asyncio.Semaphore(16) # IMDb reads at once
+imdb_idle  = []                    # (imdb.db inode, connection) ready for reuse
+user_idle  = []                    # user.db connections ready for reuse
 tasks      = set()
 
 
@@ -870,12 +873,28 @@ async def query(sql: str, params: tuple | list = ()) -> list:
 	:param params: Bound parameters
 	'''
 
-	db = await imdb_db()
+	async with imdb_sem:
+		inode = importer.DB_PATH.stat().st_ino if importer.DB_PATH.exists() else 0
+		db    = None
 
-	try:
-		return await db.execute_fetchall(sql, params)
-	finally:
-		await db.close()
+		while imdb_idle and not db:
+			opened, idle = imdb_idle.pop()
+			if opened == inode:
+				db = idle
+			else: # the importer replaced imdb.db
+				await idle.close()
+
+		db = db or await imdb_db()
+
+		try:
+			rows = await db.execute_fetchall(sql, params)
+		except BaseException:
+			await db.close()
+			raise
+
+		imdb_idle.append((inode, db))
+
+		return rows
 
 
 def read_status() -> dict:
@@ -1877,11 +1896,26 @@ async def user_setting(key: str, default: str = '', user_id: int | None = None) 
 
 @asynccontextmanager
 async def user_db():
-	'''Open a connection to the user database (lists, settings, caches).'''
+	'''Borrow a connection to the user database (lists, settings, caches).'''
 
-	async with aiosqlite.connect(USER_DB, timeout=30) as db:
+	if user_idle:
+		db = user_idle.pop()
+	else:
+		db = await aiosqlite.connect(USER_DB, timeout=30)
 		db.row_factory = aiosqlite.Row
+
+	try:
 		yield db
+		await db.rollback()
+		await db.execute('PRAGMA foreign_keys = OFF')
+	except BaseException:
+		await db.close()
+		raise
+
+	if len(user_idle) < 16:
+		user_idle.append(db)
+	else:
+		await db.close()
 
 
 @app.before_serving
@@ -1965,9 +1999,12 @@ async def security_headers(response: Response) -> Response:
 
 @app.after_serving
 async def shutdown():
-	'''Close the shared HTTP session.'''
+	'''Close the shared HTTP session and the idle database connections.'''
 
 	await state['session'].close()
+
+	for db in [db for _, db in imdb_idle] + user_idle:
+		await db.close()
 
 
 @app.context_processor
