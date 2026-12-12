@@ -11,6 +11,12 @@
 	{% if user %}<input type="hidden" name="nowatched" value="0">
 	<label class="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" name="nowatched" value="1" {{ 'checked' if nowatched }} onchange="remember('nowatched', this.checked); this.form.requestSubmit()" class="accent-yellow-400"> Hide watched</label>{% endif %}
 </form>
+{% if titles %}
+<section class="mb-10">
+	<div class="flex items-baseline justify-between mb-3"><h2 class="text-lg font-semibold">Titles</h2><a href="/titles?q={{ q | urlencode }}" class="text-sm text-zinc-400 hover:text-accent">Filter these →</a></div>
+	{{ grid(titles) }}
+</section>
+{% endif %}
 {% if topics %}
 <section class="mb-10">
 	<div class="flex items-baseline justify-between mb-3"><h2 class="text-lg font-semibold">Matching topics <span class="text-sm font-normal text-zinc-500">{{ topic }}</span></h2></div>
@@ -21,12 +27,6 @@
 <section class="mb-10">
 	<div class="flex items-baseline justify-between mb-3"><h2 class="text-lg font-semibold">People</h2><a href="/names?q={{ q | urlencode }}" class="text-sm text-zinc-400 hover:text-accent">More →</a></div>
 	<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-1">{% for p in people[:12] %}{{ person_card(p) }}{% endfor %}</div>
-</section>
-{% endif %}
-{% if titles %}
-<section class="mb-10">
-	<div class="flex items-baseline justify-between mb-3"><h2 class="text-lg font-semibold">Titles</h2><a href="/titles?q={{ q | urlencode }}" class="text-sm text-zinc-400 hover:text-accent">Filter these →</a></div>
-	{{ grid(titles) }}
 </section>
 {% endif %}
 {% if episodes %}
