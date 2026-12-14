@@ -153,3 +153,76 @@ document.addEventListener('keydown', e => {
 	else if (digit === 0) clickIn('[data-key="clear-rating"]');
 	else if (digit >= 1 && digit <= 5) clickIn(`[data-key="rate-${digit * 2 - (e.shiftKey ? 1 : 0)}"]`);
 });
+
+// TV remote mode: the arrow keys move a highlight between links and buttons, and a click opens the highlight wherever the pointer is.
+// Turn it on by opening any page with ?remote=1 (?remote=0 turns it off), it is remembered in this browser.
+const remoteParam = new URLSearchParams(location.search).get('remote');
+if (remoteParam !== null)
+	localStorage.setItem('remote', remoteParam);
+const remoteMode = localStorage.getItem('remote') === '1';
+let remotePointer = null; // Pointer position when the highlight last moved, so a shaky air mouse does not clear it
+
+function remoteTargets() {
+	return [...document.querySelectorAll('a[href], button, summary, input, select, textarea')].filter(el => !el.disabled && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+}
+
+function remoteFocus(el) {
+	document.querySelectorAll('.remote-focus').forEach(old => old.classList.remove('remote-focus'));
+	el.classList.add('remote-focus');
+	remotePointer = null;
+	el.focus({preventScroll: true});
+	el.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'smooth'});
+}
+
+function remoteMove(direction) {
+	const targets = remoteTargets(), current = document.querySelector('.remote-focus');
+	if (!targets.length) return;
+	if (!current || !targets.includes(current)) { // Start on the first link in view, preferring the page content over the header
+		const inView = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+		return remoteFocus(targets.find(el => el.closest('main') && inView(el)) || targets.find(inView) || targets[0]);
+	}
+	const from = current.getBoundingClientRect();
+	let best = null, bestScore = Infinity;
+	for (const el of targets) {
+		if (el === current) continue;
+		const to = el.getBoundingClientRect();
+		const dx = (to.left + to.width / 2) - (from.left + from.width / 2);
+		const dy = (to.top + to.height / 2) - (from.top + from.height / 2);
+		const along  = {left: -dx, right: dx, up: -dy, down: dy}[direction];
+		const across = direction === 'left' || direction === 'right' ? Math.abs(dy) : Math.abs(dx);
+		if (along <= 1) continue;
+		const score = along + across * 2; // Prefer the nearest target that is most in line
+		if (score < bestScore) { best = el; bestScore = score; }
+	}
+	if (best) remoteFocus(best);
+}
+
+function remoteOpen(el) {
+	if (el.matches('a[target="_blank"]')) location.href = el.href; // No tabs on a TV, stay in this one so Back returns here
+	else el.click();
+}
+
+if (remoteMode) {
+	document.addEventListener('keydown', e => {
+		const direction = {ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right'}[e.key];
+		if (!direction || e.altKey || e.ctrlKey || e.metaKey) return;
+		if (e.target.matches('input, textarea') && (direction === 'left' || direction === 'right')) return; // Still moves the caret
+		e.preventDefault();
+		e.stopImmediatePropagation();
+		remoteMove(direction);
+	}, true);
+
+	document.addEventListener('click', e => {
+		const el = document.querySelector('.remote-focus');
+		if (!e.isTrusted || !el || (el.contains(e.target) && !el.matches('a[target="_blank"]'))) return;
+		e.preventDefault();
+		e.stopImmediatePropagation();
+		remoteOpen(el);
+	}, true);
+
+	document.addEventListener('mousemove', e => {
+		remotePointer ??= [e.screenX, e.screenY];
+		if (Math.hypot(e.screenX - remotePointer[0], e.screenY - remotePointer[1]) < 40) return;
+		document.querySelectorAll('.remote-focus').forEach(el => el.classList.remove('remote-focus'));
+	});
+}

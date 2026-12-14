@@ -7,6 +7,7 @@
 .kbd { display: inline-block; min-width: 1.4em; padding: 0 .35em; border: 1px solid #3f3f46; border-bottom-width: 2px; border-radius: .3rem; background: #18181b; font: 600 11px/1.6 ui-monospace, monospace; text-align: center; color: #d4d4d8; }
 .toast { left: 50%; transform: translateX(-50%); }
 [data-nav].nav-active { outline: 2px solid #f5c518; outline-offset: 3px; border-radius: .6rem; }
+.remote-focus { outline: 4px solid #f5c518 !important; outline-offset: 4px; border-radius: .6rem; box-shadow: 0 0 24px rgba(245, 197, 24, .45); }
 [hidden] { display: none !important; }
 input[type=number] { -moz-appearance: textfield; appearance: textfield; }
 input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
