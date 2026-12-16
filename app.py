@@ -140,6 +140,7 @@ state      = {'session': None, 'update': None, 'lb': {}, 'precache': {}, 'subs':
 poster_sem = asyncio.Semaphore(4)
 imdb_sem   = asyncio.Semaphore(16) # IMDb reads at once
 imdb_idle  = []                    # (imdb.db inode, connection) ready for reuse
+user_sem   = asyncio.Semaphore(32) # user.db connections at once, each one holds about 3 open files
 user_idle  = []                    # user.db connections ready for reuse
 tasks      = set()
 
@@ -444,6 +445,8 @@ async def letterboxd_apply(user_id: int, source: str, watched: list, watchlist: 
 
 	lb_list = list(dict.fromkeys(mapping[key] for key, _, _ in watchlist if mapping.get(key)))
 
+	lb_user = await user_setting('letterboxd_user', user_id=user_id)
+
 	async with user_db() as db:
 		seen  = {kind: {r['tconst']: r['owned'] for r in await db.execute_fetchall('SELECT tconst, owned FROM lb_seen WHERE user_id = ? AND kind = ?', (user_id, kind))} for kind in ('watchlist', 'watched', 'rating')}
 		have  = {r['tconst'] for r in await db.execute_fetchall("SELECT tconst FROM marks WHERE user_id = ? AND mark = 'watchlist'", (user_id,))}
@@ -460,7 +463,7 @@ async def letterboxd_apply(user_id: int, source: str, watched: list, watchlist: 
 		if source == 'export':
 			await db.execute('DELETE FROM lb_unmatched WHERE user_id = ?', (user_id,))
 		await db.executemany('INSERT OR REPLACE INTO lb_unmatched VALUES (?, ?, ?, ?, ?)', [(user_id, key, name, ','.join(sorted(sections)), rating) for key, (name, sections, rating) in unmatched.items()])
-		result = {'time': now, 'source': source, 'user': await user_setting('letterboxd_user', user_id=user_id), 'watched': len(watched), 'watchlist': len(watchlist), 'ratings': len(ratings), 'new_ratings': cursor.rowcount}
+		result = {'time': now, 'source': source, 'user': lb_user, 'watched': len(watched), 'watchlist': len(watchlist), 'ratings': len(ratings), 'new_ratings': cursor.rowcount}
 		await db.executemany('INSERT OR REPLACE INTO user_settings VALUES (?, ?, ?)', [(user_id, 'lb_last_sync', str(now)), (user_id, 'lb_result', json.dumps(result))] + ([(user_id, 'lb_last_export', str(now))] if source == 'export' else []))
 		await db.commit()
 
@@ -1898,24 +1901,25 @@ async def user_setting(key: str, default: str = '', user_id: int | None = None) 
 async def user_db():
 	'''Borrow a connection to the user database (lists, settings, caches).'''
 
-	if user_idle:
-		db = user_idle.pop()
-	else:
-		db = await aiosqlite.connect(USER_DB, timeout=30)
-		db.row_factory = aiosqlite.Row
+	async with user_sem:
+		if user_idle:
+			db = user_idle.pop()
+		else:
+			db = await aiosqlite.connect(USER_DB, timeout=30)
+			db.row_factory = aiosqlite.Row
 
-	try:
-		yield db
-		await db.rollback()
-		await db.execute('PRAGMA foreign_keys = OFF')
-	except BaseException:
-		await db.close()
-		raise
+		try:
+			yield db
+			await db.rollback()
+			await db.execute('PRAGMA foreign_keys = OFF')
+		except BaseException:
+			await db.close()
+			raise
 
-	if len(user_idle) < 16:
-		user_idle.append(db)
-	else:
-		await db.close()
+		if len(user_idle) < 16:
+			user_idle.append(db)
+		else:
+			await db.close()
 
 
 @app.before_serving
