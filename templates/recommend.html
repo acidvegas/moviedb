@@ -34,7 +34,7 @@
 {% for sec in sections %}
 <section class="mb-8">
 	<h2 class="text-lg font-semibold mb-3">{{ sec.title }}</h2>
-	<div class="flex gap-4 overflow-x-auto -mx-4 px-4 pb-3">{% for r in sec['items'] %}<div class="home-card shrink-0">{{ card(r.t) }}</div>{% endfor %}</div>
+	<div class="flex gap-4 overflow-x-auto -mx-4 -mt-3 px-4 py-3">{% for r in sec['items'] %}<div class="home-card shrink-0">{{ card(r.t) }}</div>{% endfor %}</div>
 </section>
 {% endfor %}
 {% if results %}
